@@ -1,0 +1,67 @@
+<!doctype html><html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Football Predict</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#0d1b17;color:#eef7f2;padding:14px 14px 84px}
+.card{background:#17302a;border-radius:16px;padding:14px;margin-bottom:12px}
+.hero{background:linear-gradient(135deg,#0f9d58,#0b6e4f);display:flex;gap:10px;justify-content:space-between}
+.hero b{display:block;font-size:20px}small{opacity:.75}
+input,select,button{font:inherit;border:0;border-radius:10px;padding:10px;box-sizing:border-box}
+input,select{width:100%;margin:5px 0;background:#0d1b17;color:inherit}
+button{background:#1fc16b;color:#04140c;font-weight:600}button.alt{background:#294a41;color:#eef7f2}
+button.red{background:#e5534b;color:#fff}button:disabled{opacity:.6}
+.row{display:flex;gap:6px;margin-top:8px}.row button{flex:1}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:4px;padding:8px;background:#102520}
+nav button{flex:1;font-size:12px;padding:10px 2px}p{margin:6px 0;overflow-wrap:anywhere}
+</style></head><body><div id="app">লোড হচ্ছে…</div><nav id="nav"></nav><script>
+const tg=window.Telegram.WebApp;tg.ready();tg.expand();
+let S,tab="match";
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const when=t=>new Date(t*1000).toLocaleString("bn-BD",{dateStyle:"medium",timeStyle:"short"});
+const label=(m,k)=>k=="H"?esc(m.home):k=="A"?esc(m.away):"ড্র";
+async function call(route,body={},ok){
+ try{const r=await fetch("/api/"+route,{method:"POST",headers:{"X-Init-Data":tg.initData},body:JSON.stringify(body)});
+  const d=await r.json();if(!r.ok)throw new Error(d.error);S=d;render();if(ok)tg.showAlert(ok)}
+ catch(e){tg.showAlert(e.message);if(!S)$("app").textContent=e.message}}
+const sure=(text,fn)=>tg.showConfirm(text,y=>y&&fn());
+const views={
+ match:()=>S.matches.map(m=>{const open=!m.result&&m.kickoff>Date.now()/1000;
+  return `<div class="card"><b>${esc(m.home)} 🆚 ${esc(m.away)}</b><p><small>${when(m.kickoff)} • ${m.points} পয়েন্ট</small></p>
+  ${open?`<div class="row">${["H","D","A"].map(k=>`<button class="${m.pick==k?"":"alt"}" onclick="call('predict',{match_id:${m.id},pick:'${k}'})">${label(m,k)}</button>`).join("")}</div>`
+  :`<p>আপনার অনুমান: ${m.pick?label(m,m.pick):"দেননি"}</p><p>${m.result?"ফলাফল: "+label(m,m.result)+(m.pick==m.result?" ✅":""):"⏳ ফলাফলের অপেক্ষা"}</p>`}</div>`}).join("")||'<div class="card">এখন কোনো ম্যাচ নেই</div>',
+ board:()=>`<div class="card"><b>🏆 লিডারবোর্ড</b>${S.board.map((u,i)=>`<p>${i+1}. ${esc(u.name)} — ${u.points}</p>`).join("")||"<p>এখনো কেউ পয়েন্ট পায়নি</p>"}</div>`,
+ ref:()=>`<div class="card"><b>👥 রেফার করে বোনাস</b><p>প্রতি রেফারে: ৳${S.bonus.BDT} ও ${S.bonus.USDT} USDT</p><p>সফল রেফার: ${S.refs}</p><p><small>${esc(S.link)}</small></p><button onclick="share()">লিংক শেয়ার করুন</button></div>`,
+ wallet:()=>`<div class="card"><b>💸 উইথড্র</b><p><small>সর্বনিম্ন: ৳${S.min.BDT} / ${S.min.USDT} USDT</small></p>
+  <select id="method"><option value="bkash">বিকাশ</option><option value="nagad">নগদ</option><option value="usdt_trc20">USDT (TRC20)</option><option value="usdt_bep20">USDT (BEP20)</option></select>
+  <input id="account" placeholder="নম্বর বা ওয়ালেট অ্যাড্রেস"><input id="amount" inputmode="decimal" placeholder="পরিমাণ">
+  <button onclick="send()">রিকোয়েস্ট পাঠান</button></div>
+  <div class="card"><b>হিস্টোরি</b>${S.history.map(w=>`<p>${w.amount} ${w.currency} • ${w.method} • ${({pending:"⏳",paid:"✅",rejected:"❌"})[w.status]}</p>`).join("")||"<p>কিছু নেই</p>"}</div>`,
+ admin:()=>`<div class="card"><b>⚙️ সেটিংস</b><p><small>মোট ইউজার: ${S.total_users}</small></p>
+  ${[["bonus_BDT","রেফার বোনাস (BDT)",S.bonus.BDT],["bonus_USDT","রেফার বোনাস (USDT)",S.bonus.USDT],["min_BDT","সর্বনিম্ন উইথড্র (BDT)",S.min.BDT],["min_USDT","সর্বনিম্ন উইথড্র (USDT)",S.min.USDT]].map(([id,t,v])=>`<small>${t}</small><input id="${id}" inputmode="decimal" value="${v}">`).join("")}
+  <button onclick="saveSettings()">সেভ করুন</button></div>
+  <div class="card"><b>⚽ নতুন ম্যাচ</b><input id="home" placeholder="প্রথম দল"><input id="away" placeholder="দ্বিতীয় দল"><input id="kickoff" type="datetime-local"><input id="points" type="number" placeholder="সঠিক অনুমানে পয়েন্ট" value="10"><button onclick="addMatch()">যোগ করুন</button></div>
+  ${S.matches.map(m=>`<div class="card"><b>${esc(m.home)} 🆚 ${esc(m.away)}</b><p><small>${when(m.kickoff)} • ফলাফল দিন / সংশোধন করুন</small></p><div class="row">${["H","D","A"].map(k=>`<button class="${m.result==k?"":"alt"}" onclick="setResult(${m.id},'${k}')">${label(m,k)}</button>`).join("")}</div><div class="row"><button class="red" onclick="removeMatch(${m.id})">ম্যাচ মুছুন</button></div></div>`).join("")}
+  <div class="card"><b>📢 জয়েন চ্যানেল</b>${S.channels.map((c,i)=>`<p>${esc(c.title)} <small>${esc(c.chat_id)}</small></p><div class="row"><button class="red" onclick="removeChannel(${i})">রিমুভ</button></div>`).join("")||"<p><small>কোনো চ্যানেল নেই</small></p>"}<input id="channel" placeholder="@username বা t.me লিংক বা আইডি"><button onclick="addChannel()">চ্যানেল যোগ করুন</button><p><small>বটকে আগে ওই চ্যানেলে অ্যাডমিন বানাতে হবে</small></p></div>
+  <div class="card"><b>💸 পেন্ডিং উইথড্র (${S.pending.length})</b></div>
+  ${S.pending.map(w=>`<div class="card"><b>${w.amount} ${w.currency} • ${w.method}</b><p>${esc(w.account)}</p><p><small>${esc(w.name)} (${w.user_id})</small></p><div class="row"><button onclick="pay(${w.id},true)">টাকা পাঠিয়েছি</button><button class="red" onclick="pay(${w.id},false)">বাতিল</button></div></div>`).join("")}
+  <div class="card"><b>🚫 ইউজার ব্যান</b><input id="banid" inputmode="numeric" placeholder="ইউজার আইডি"><div class="row"><button class="red" onclick="ban(true)">ব্যান</button><button class="alt" onclick="ban(false)">আনব্যান</button></div></div>`
+};
+const val=id=>$(id).value;
+function share(){tg.openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(S.link))}
+function send(){const b={method:val("method"),account:val("account"),amount:val("amount")};sure(`${b.amount} → ${b.account}\nনিশ্চিত?`,()=>call("withdraw",b,"রিকোয়েস্ট পাঠানো হয়েছে"))}
+function saveSettings(){call("admin/settings",Object.fromEntries(["bonus_BDT","bonus_USDT","min_BDT","min_USDT"].map(i=>[i,val(i)])),"সেভ হয়েছে")}
+function addMatch(){call("admin/add_match",{home:val("home"),away:val("away"),points:val("points"),kickoff:Math.floor(new Date(val("kickoff")).getTime()/1000)},"ম্যাচ যোগ হয়েছে")}
+function setResult(id,r){sure("ফলাফল নিশ্চিত?",()=>call("admin/result",{match_id:id,result:r}))}
+function removeMatch(id){sure("ম্যাচ ও এর পয়েন্ট মুছে যাবে। নিশ্চিত?",()=>call("admin/delete_match",{match_id:id}))}
+function addChannel(){call("admin/add_channel",{channel:val("channel")},"চ্যানেল যোগ হয়েছে")}
+function removeChannel(i){const c=S.channels[i];sure(c.title+" রিমুভ করবেন?",()=>call("admin/remove_channel",{chat_id:c.chat_id},"রিমুভ হয়েছে"))}
+function pay(id,approve){sure("নিশ্চিত?",()=>call("admin/withdrawal",{id,approve}))}
+function ban(b){call("admin/ban",{user_id:val("banid"),ban:b},"হয়েছে")}
+function go(t){tab=t;render();scrollTo(0,0)}
+function render(){
+ const tabs=[["match","⚽ ম্যাচ"],["board","🏆 র‍্যাঙ্ক"],["ref","👥 রেফার"],["wallet","💳 ওয়ালেট"]];if(S.admin)tabs.push(["admin","⚙️ অ্যাডমিন"]);
+ $("app").innerHTML=`<div class="card hero"><div><small>টাকা</small><b>৳${S.balance.BDT}</b></div><div><small>USDT</small><b>${S.balance.USDT}</b></div><div><small>গেম পয়েন্ট</small><b>${S.points}</b></div></div>`+views[tab]();
+ $("nav").innerHTML=tabs.map(([k,t])=>`<button class="${tab==k?"":"alt"}" onclick="go('${k}')">${t}</button>`).join("")}
+call("state");
+</script></body></html>

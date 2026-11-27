@@ -1,0 +1,122 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Football Predict</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#0d1b17;--acc:#1fc16b}
+body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:#eef7f2;padding:14px 14px 84px}
+.card{background:#17302a;border-radius:16px;padding:14px;margin-bottom:12px}
+.hero{background:linear-gradient(135deg,var(--acc),#0b6e4f);display:flex;gap:10px;justify-content:space-between}
+.hero b{display:block;font-size:22px}small{opacity:.75}
+input,select,button{font:inherit;border:0;border-radius:10px;padding:10px;box-sizing:border-box}
+input,select{width:100%;margin:5px 0;background:var(--bg);color:inherit}
+button{background:var(--acc);color:#04140c;font-weight:600}button.alt{background:#294a41;color:#eef7f2}
+button.red{background:#e5534b;color:#fff}button:disabled{opacity:.4}
+.row{display:flex;gap:6px;margin-top:8px}.row button{flex:1}
+.note{background:#0d1b17;border-radius:10px;padding:8px;margin-top:6px}
+a{color:var(--acc)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:4px;padding:8px;background:#102520}
+nav button{flex:1;font-size:12px;padding:10px 2px}p{margin:6px 0;overflow-wrap:anywhere}
+/* animation: hero gradient and card entrance; can be turned off from admin */
+body.anim .hero{background-size:200% 200%;animation:shift 6s ease infinite}
+body.anim .card{animation:up .4s ease both}
+body.anim button{transition:transform .15s}body.anim button:active{transform:scale(.96)}
+@keyframes shift{0%,100%{background-position:0 50%}50%{background-position:100% 50%}}
+@keyframes up{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><div id="app">Loading…</div><nav id="nav"></nav><script>
+const tg=window.Telegram.WebApp;tg.ready();tg.expand();
+let S,tab="match";
+const $=id=>document.getElementById(id);
+const val=id=>$(id).value;
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const when=t=>new Date(t*1000).toLocaleString("en-US",{dateStyle:"medium",timeStyle:"short"});
+const label=(m,k)=>k=="H"?esc(m.home):k=="A"?esc(m.away):"Draw";
+const sure=(text,fn)=>tg.showConfirm(text,y=>y&&fn());
+const KEYS=[["bonus_points","Referral bonus (points)"],["min_points","Minimum withdrawal (points)"],
+ ["point_BDT","1 point = how many BDT"],["point_USDT","1 point = how many USDT"],
+ ["dep_bkash","bKash number (deposits)"],["dep_nagad","Nagad number (deposits)"],
+ ["dep_usdt","USDT wallet address (deposits)"],["accent","Button color (#hex)"],["bg","Background color (#hex)"]];
+const pts2=n=>Number(n)||0;
+async function call(route,body={},ok){
+ try{const r=await fetch("/api/"+route,{method:"POST",headers:{"X-Init-Data":tg.initData},body:JSON.stringify(body)});
+  const d=await r.json();if(!r.ok)throw new Error(d.error);S=d;render();if(ok)tg.showAlert(ok)}
+ catch(e){tg.showAlert(e.message);if(!S)$("app").textContent=e.message}
+}
+const hist=()=>S.history.map(h=>`<p>${h.kind}: ${h.amount} ${h.currency} • ${esc(h.method)} • ${({pending:"⏳ Pending",approved:"✅ Approved",paid:"✅ Paid",rejected:"❌ Rejected"})[h.status]}</p>`).join("")||"<p>No activity yet</p>";
+const views={
+ match:()=>S.matches.map(m=>{const open=!m.settled&&m.kickoff>S.now;
+  const stake=m.stake||10;
+  return `<div class="card"><b>${esc(m.emoji||"⚽")} ${esc(m.home)} vs ${esc(m.away)}</b><p><small>${when(m.kickoff)}</small></p>
+  ${m.description?`<p>${esc(m.description)}</p>`:""}
+  ${open?`<input id="st${m.id}" inputmode="numeric" placeholder="Points to stake" value="${stake}" oninput="preview(${m.id})">
+  <p class="note"><small id="pv${m.id}">If you win with ${stake} points, you get ${stake*2} points back (profit +${stake}).</small></p>
+  <div class="row">${["H","D","A"].map(k=>`<button class="${m.pick==k?"":"alt"}" onclick="bet(${m.id},'${k}')">${label(m,k)}</button>`).join("")}</div>
+  <p><small>${m.pick?`Your pick: ${label(m,m.pick)} • ${m.stake} points staked`:"No pick yet"}</small></p>`
+  :`<p>${m.pick?`Your pick: ${label(m,m.pick)} • ${m.stake} points staked`:"You did not pick"}</p>
+  <p>${m.settled?`Result: ${label(m,m.winner)}${m.pick?(m.pick==m.winner?" ✅ You won (+"+m.stake*2+")":" ❌ You lost"):""}`:"⏳ Match in progress"}</p>`}</div>`}).join("")||'<div class="card">No matches right now</div>',
+ dep:()=>`<div class="card"><b>💰 Deposit</b><p><small>1 point = ${S.rate.BDT} BDT or ${S.rate.USDT} USDT</small></p>
+  <select id="dm" onchange="depInfo()"><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="usdt">USDT</option></select>
+  <p id="dinfo"></p><input id="damt" inputmode="decimal" placeholder="Amount you sent (BDT or USDT)">
+  <input id="txid" placeholder="Transaction ID (TxID)"><button onclick="deposit()">Submit deposit request</button></div>
+  <div class="card"><b>History</b>${hist()}</div>`,
+ board:()=>`<div class="card"><b>🏆 Leaderboard</b>${S.board.map((u,i)=>`<p>${i+1}. ${esc(u.name)} — ${u.points} points</p>`).join("")||"<p>No players yet</p>"}</div>`,
+ ref:()=>`<div class="card"><b>👥 Refer & earn</b><p>Bonus per referral: ${S.bonus} points</p><p>Successful referrals: ${S.refs}</p><p><small>${esc(S.link)}</small></p><button onclick="share()">Share invite link</button></div>`,
+ wallet:()=>`<div class="card"><b>💳 Withdraw</b><p><small>Minimum: ${S.min_points} points</small></p>
+  <select id="method" onchange="preview2()"><option value="bkash">bKash (BDT)</option><option value="nagad">Nagad (BDT)</option><option value="usdt_trc20">USDT (TRC20)</option><option value="usdt_bep20">USDT (BEP20)</option></select>
+  <input id="account" placeholder="Number or wallet address"><input id="points" inputmode="numeric" placeholder="Points to withdraw" oninput="preview2()">
+  <p class="note"><small id="wv">Enter points to see the payout.</small></p>
+  <button onclick="send()">Submit withdrawal request</button></div><div class="card"><b>History</b>${hist()}</div>`,
+ admin:()=>`<div class="card"><b>⚙️ Settings</b><p><small>Total users: ${S.total_users}</small></p>
+  ${KEYS.map(([k,t])=>`<small>${t}</small><input id="${k}" value="${esc(S.settings[k])}">`).join("")}
+  <small>Animation</small><select id="anim"><option value="1" ${S.settings.anim=="1"?"selected":""}>On</option><option value="0" ${S.settings.anim=="0"?"selected":""}>Off</option></select>
+  <button onclick="saveSettings()">Save settings</button></div>
+  <div class="card"><b>⚽ New match</b><input id="emoji" placeholder="Emoji, e.g. 🇦🇷 or 🏆" maxlength="8"><input id="home" placeholder="Home team"><input id="away" placeholder="Away team">
+  <input id="description" placeholder="Description, e.g. Group stage. Win pays double your stake." maxlength="200"><input id="kickoff" type="datetime-local">
+  <small>Winning side (set now, hidden until kickoff)</small><select id="win"><option value="H">Home team</option><option value="D">Draw</option><option value="A">Away team</option></select>
+  <button onclick="addMatch()">Create match</button></div>
+  ${S.matches.map(m=>`<div class="card"><b>${esc(m.emoji||"⚽")} ${esc(m.home)} vs ${esc(m.away)}</b><p><small>${when(m.kickoff)} • ${m.settled?"Settled":"Winner: "+label(m,m.winner)}</small></p>
+  ${m.settled?"":`<div class="row">${["H","D","A"].map(k=>`<button class="${m.winner==k?"":"alt"}" onclick="setWinner(${m.id},'${k}')">${label(m,k)}</button>`).join("")}</div>`}
+  <div class="row"><button class="red" onclick="removeMatch(${m.id})">Delete match</button></div></div>`).join("")}
+  <div class="card"><b>📢 Join channels</b>${S.channels.map((c,i)=>`<p>${esc(c.title)} <small>${esc(c.chat_id)}</small></p><div class="row"><button class="red" onclick="removeChannel(${i})">Remove</button></div>`).join("")||"<p><small>No channels yet</small></p>"}
+  <input id="channel" placeholder="@username, t.me link or ID"><button onclick="addChannel()">Add channel</button><p><small>Make the bot an admin in the channel first</small></p></div>
+  <div class="card"><b>💰 Pending deposits (${S.pending_deposits.length})</b></div>
+  ${S.pending_deposits.map(d=>`<div class="card"><b>${d.amount} ${d.currency} • ${esc(d.method)}</b><p>TxID: ${esc(d.txid)}</p><p><small>${esc(d.name)} (${d.user_id})</small></p><div class="row"><button onclick="depOk(${d.id},true)">Approve</button><button class="red" onclick="depOk(${d.id},false)">Reject</button></div></div>`).join("")}
+  <div class="card"><b>💸 Pending withdrawals (${S.pending_withdrawals.length})</b></div>
+  ${S.pending_withdrawals.map(w=>`<div class="card"><b>${w.amount} ${w.currency} • ${esc(w.method)}</b><p>${w.points} points • ${esc(w.account)}</p><p><small>${esc(w.name)} (${w.user_id})</small></p><div class="row"><button onclick="pay(${w.id},true)">Mark as paid</button><button class="red" onclick="pay(${w.id},false)">Reject</button></div></div>`).join("")}
+  <div class="card"><b>🚫 Ban user</b><input id="banid" inputmode="numeric" placeholder="User ID"><div class="row"><button class="red" onclick="ban(true)">Ban</button><button class="alt" onclick="ban(false)">Unban</button></div></div>`
+};
+function gate(){return `<div class="card"><b>📢 Join these channels to continue</b>${S.channels.filter(c=>c.url).map(c=>`<p><a href="${esc(c.url)}" target="_blank">${esc(c.title)}</a></p>`).join("")||"<p><small>No channels set yet</small></p>"}<button onclick="call('verify')">✅ Verify</button></div>`}
+function preview(id){const s=pts2(val("st"+id));$("pv"+id).textContent=`If you win with ${s} points, you get ${s*2} points back (profit +${s}).`}
+function preview2(){const p=pts2(val("points")),m=val("method");const cur=m.startsWith("usdt")?"USDT":"BDT";const r=S.rate[cur];
+ $("wv").textContent=p?`${p} points = ${+(p*r).toFixed(6)} ${cur}`:"Enter points to see the payout."}
+function bet(id,k){const s=pts2(val("st"+id));if(s<1){tg.showAlert("Enter at least 1 point");return}
+ if(s>S.balance){tg.showAlert(`Not enough points. You have ${S.balance}.`);return}
+ call("predict",{match_id:id,pick:k,stake:s},"Pick saved")}
+function depInfo(){const a=S.deposit[val("dm")];$("dinfo").textContent=a?"Send to: "+a:"This method is currently unavailable"}
+function deposit(){call("deposit",{method:val("dm"),amount:val("damt"),txid:val("txid")},"Deposit request submitted")}
+function share(){tg.openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(S.link))}
+function send(){const p=pts2(val("points"));if(p>S.balance){tg.showAlert(`Not enough points. You have ${S.balance}.`);return}
+ const b={method:val("method"),account:val("account"),points:val("points")};
+ sure(`Withdraw ${b.points} points to ${b.account}?`,()=>call("withdraw",b,"Withdrawal request submitted"))}
+function saveSettings(){const b=Object.fromEntries(KEYS.map(([k])=>[k,val(k)]));b.anim=val("anim");call("admin/settings",b,"Settings saved")}
+function addMatch(){call("admin/add_match",{emoji:val("emoji"),home:val("home"),away:val("away"),description:val("description"),winner:val("win"),kickoff:Math.floor(new Date(val("kickoff")).getTime()/1000)},"Match created")}
+function setWinner(id,k){call("admin/winner",{match_id:id,winner:k},"Winner saved")}
+function removeMatch(id){sure("Delete this match? Stakes will be refunded.",()=>call("admin/delete_match",{match_id:id}))}
+function addChannel(){call("admin/add_channel",{channel:val("channel")},"Channel added")}
+function removeChannel(i){const c=S.channels[i];sure(`Remove ${c.title}?`,()=>call("admin/remove_channel",{chat_id:c.chat_id},"Channel removed"))}
+function depOk(id,approve){sure("Confirm?",()=>call("admin/deposit",{id,approve}))}
+function pay(id,approve){sure("Confirm?",()=>call("admin/withdrawal",{id,approve}))}
+function ban(b){call("admin/ban",{user_id:val("banid"),ban:b},"Done")}
+function go(t){tab=t;render();scrollTo(0,0)}
+function render(){
+ document.documentElement.style.setProperty("--bg",S.theme.bg);
+ document.documentElement.style.setProperty("--acc",S.theme.accent);
+ document.body.classList.toggle("anim",S.theme.anim);
+ if(!S.joined){$("nav").innerHTML="";$("app").innerHTML=gate();return}
+ const tabs=[["match","⚽ Matches"],["dep","💰 Deposit"],["board","🏆 Ranks"],["ref","👥 Refer"],["wallet","💳 Withdraw"]];if(S.admin)tabs.push(["admin","⚙️ Admin"]);
+ $("app").innerHTML=`<div class="card hero"><div><small>Your points</small><b>${S.balance}</b></div><div><small>Value (BDT)</small><b>৳${+(S.balance*S.rate.BDT).toFixed(2)}</b></div></div>`+views[tab]();
+ if(tab=="dep")depInfo();
+ if(tab=="wallet")preview2();
+ $("nav").innerHTML=tabs.map(([k,t])=>`<button class="${tab==k?"":"alt"}" onclick="go('${k}')">${t}</button>`).join("")}
+call("state");
+</script></body></html>
